@@ -1,230 +1,227 @@
 package com.fabiancg.mpazticket
 
 import android.content.Context
-import android.util.Log
+import android.widget.Toast
+import com.fabiancg.mpazticket.red.Apis
+import com.fabiancg.mpazticket.red.FotosRemotas
+import com.fabiancg.mpazticket.red.LoginSolicitud
+import com.fabiancg.mpazticket.red.MigradorLocal
+import com.fabiancg.mpazticket.red.SesionApi
+import com.fabiancg.mpazticket.red.SolicitudAsignacion
+import com.fabiancg.mpazticket.red.SolicitudAvance
+import com.fabiancg.mpazticket.red.SolicitudComentario
+import com.fabiancg.mpazticket.red.SolicitudCrear
+import com.fabiancg.mpazticket.red.SolicitudEstado
+import com.fabiancg.mpazticket.red.SolicitudEvidencia
+import com.fabiancg.mpazticket.red.SolicitudPrioridad
+import com.fabiancg.mpazticket.red.crearApis
+import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
-import java.util.concurrent.Executors
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
+import java.io.File
+import java.io.IOException
 
 /**
- * Repositorio de tickets con base de datos local (Room / SQLite). Todos los datos son ficticios.
+ * Repositorio de tickets conectado a los microservicios Spring Boot (API REST con Retrofit).
  *
- * Funcionamiento: la lista de tickets vive en memoria (StateFlow) para que las pantallas se actualicen al instante,
- * y cada cambio se guarda además en la base de datos. Al abrir la app, [iniciar] vuelve a cargar todo desde la base.
+ * Ya NO guarda los datos en el teléfono: la base de datos central (Neon) es la única fuente. La lista de tickets vive
+ * en memoria (StateFlow) para que las pantallas se actualicen al instante; cada acción se envía al servidor y la
+ * respuesta reemplaza al ticket. Las reglas de negocio y los permisos por rol los aplica el servidor.
+ *
+ * Las acciones (priorizar, asignar, etc.) se envían una tras otra, en el mismo orden en que ocurren.
+ * Si una falla se muestra un aviso (Toast) y se vuelve a cargar la lista desde el servidor.
  */
 object RepositorioTickets {
-    private val usuariosIniciales = listOf(
-        Usuario(1, "Ana Rojas", "Profesora", Rol.SOLICITANTE, "ana", "1234"),
-        Usuario(2, "Luis Soto", "Secretario", Rol.SOLICITANTE, "luis", "1234"),
-        Usuario(3, "Carla Muñoz", "Encargada de TI", Rol.ADMINISTRADOR, "admin", "1234"),
-        Usuario(4, "Pedro Díaz", "Auxiliar de mantención", Rol.RESPONSABLE, "pedro", "1234"),
-        Usuario(5, "Marta Vega", "Técnico de TI", Rol.RESPONSABLE, "tecnico", "1234")
-    )
-
-    /** Usuarios cargados desde la base de datos (disponibles después de [iniciar]). */
+    /** Usuarios del sistema (se cargan al iniciar sesión). */
     var usuarios: List<Usuario> = emptyList()
         private set
 
     private val _tickets = MutableStateFlow<List<Ticket>>(emptyList())
     val tickets: StateFlow<List<Ticket>> = _tickets
-    private var contador = 0
 
-    private var dao: TicketDao? = null
+    private var apis: Apis? = null
+    private var contexto: Context? = null
+    private var alcance: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+    private var sincronizar = true
+    private var sincronizacion: Job? = null
+    private val cola = Mutex()
 
-    // Un solo hilo de escritura: los guardados se hacen en el mismo orden en que ocurren los cambios.
-    private val escritura = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher())
+    /** Último aviso mostrado al usuario (lo leen las pruebas). */
+    internal var ultimoAviso: String? = null
 
-    private class Datos(
-        val usuarios: List<UsuarioEntity>, val tickets: List<TicketEntity>,
-        val comentarios: List<ComentarioEntity>, val eventos: List<EventoEntity>
-    )
+    private const val SEGUNDOS_ENTRE_ACTUALIZACIONES = 30L
 
-    /** Abre la base de datos y carga los datos. Se llama una vez al iniciar la app (ver MainActivity). */
+    /** Prepara los clientes Retrofit. Se llama una vez al abrir la app (ver MainActivity). No hace llamadas de red. */
     fun iniciar(contexto: Context) {
-        if (dao != null) return
-        iniciarCon(BaseDatos.obtener(contexto).ticketDao())
+        if (apis != null) return
+        this.contexto = contexto.applicationContext
+        this.alcance = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        this.sincronizar = true
+        this.apis = crearApis()
     }
+
+    /** Igual que [iniciar] pero con clientes entregados desde afuera (las pruebas usan un servidor falso en memoria). */
+    internal fun iniciarCon(apis: Apis, alcance: CoroutineScope, contexto: Context? = null, sincronizar: Boolean = false) {
+        this.apis = apis
+        this.alcance = alcance
+        this.contexto = contexto
+        this.sincronizar = sincronizar
+    }
+
+    internal fun reiniciarParaPruebas() {
+        sincronizacion?.cancel(); sincronizacion = null
+        apis = null; contexto = null
+        usuarios = emptyList(); _tickets.value = emptyList()
+        SesionApi.token = null; ultimoAviso = null
+    }
+
+    // ------------------------------------------------------------------ sesión
+    fun usuario(id: Int?): Usuario? = usuarios.firstOrNull { it.id == id }
 
     /**
-     * [CAMBIO PARA PRUEBAS] Mismo cuerpo que antes, solo separado de [iniciar] para poder entregar un DAO falso
-     * (FakeTicketDao) en las pruebas unitarias. La app sigue llamando a iniciar(contexto) igual que siempre.
+     * Inicia sesión en el servidor. Devuelve el usuario, o null si usuario o clave son incorrectos.
+     * Si no hay conexión lanza IOException. Al entrar descarga los usuarios y los tickets.
      */
-    internal fun iniciarCon(d: TicketDao) {
-        if (dao != null) return
-        dao = d
-        // Lectura inicial breve (pocos datos): se espera el resultado para que la primera pantalla ya tenga todo.
-        val datos = runBlocking(Dispatchers.IO) { Datos(d.usuarios(), d.tickets(), d.comentarios(), d.eventos()) }
-        if (datos.usuarios.isEmpty()) {
-            // Primera vez que se abre la app: se cargan los usuarios y los tickets de ejemplo.
-            usuarios = usuariosIniciales
-            escritura.launch { d.guardarUsuarios(usuariosIniciales.map { it.aEntidad() }) }
-            sembrar()
-        } else {
-            usuarios = datos.usuarios.map { it.aModelo() }
-            _tickets.value = datos.tickets.map { t ->
-                t.aModelo(datos.comentarios.filter { it.ticketId == t.id }, datos.eventos.filter { it.ticketId == t.id })
-            }
-            contador = _tickets.value.maxOfOrNull { it.id } ?: 0
+    suspend fun autenticar(usuario: String, clave: String): Usuario? {
+        val a = apis ?: throw IllegalStateException("RepositorioTickets no fue iniciado")
+        val sesion = try {
+            a.usuarios.login(LoginSolicitud(usuario.trim().lowercase(), clave))
+        } catch (e: HttpException) {
+            if (e.code() == 401) return null else throw e
         }
+        SesionApi.token = sesion.token
+        try {
+            usuarios = a.usuarios.usuarios().map { it.aUsuario() }
+            _tickets.value = a.tickets.listar()
+        } catch (e: Exception) {
+            SesionApi.token = null
+            throw e
+        }
+        iniciarSincronizacion()
+        if (sesion.usuario.rol == Rol.ADMINISTRADOR) migrarDatosLocales()
+        return sesion.usuario.aUsuario()
     }
 
-    /** [CAMBIO PARA PRUEBAS] Deja el repositorio vacío para que cada prueba parta desde cero. La app no lo usa. */
-    internal fun reiniciarParaPruebas() {
-        dao = null
-        usuarios = emptyList()
+    fun cerrarSesion() {
+        sincronizacion?.cancel(); sincronizacion = null
+        SesionApi.token = null
         _tickets.value = emptyList()
-        contador = 0
+        usuarios = emptyList()
     }
 
-    /** Guarda en la base de datos el ticket [id] con sus comentarios e historial. */
-    private fun guardar(id: Int) {
-        val d = dao ?: return
-        val t = _tickets.value.firstOrNull { it.id == id } ?: return
-        escritura.launch {
+    /** Vuelve a pedir los tickets al servidor. */
+    suspend fun refrescar() {
+        val a = apis ?: return
+        cola.withLock { _tickets.value = a.tickets.listar() }
+    }
+
+    private fun iniciarSincronizacion() {
+        if (!sincronizar) return
+        sincronizacion?.cancel()
+        sincronizacion = alcance.launch {
+            while (isActive) {
+                delay(SEGUNDOS_ENTRE_ACTUALIZACIONES * 1000)
+                try { refrescar() } catch (e: CancellationException) { throw e } catch (e: Exception) { /* se reintenta */ }
+            }
+        }
+    }
+
+    private fun migrarDatosLocales() {
+        val a = apis ?: return
+        val c = contexto ?: return
+        alcance.launch {
             try {
-                d.guardarCompleto(t.aEntidad(), t.comentariosEntidad(), t.eventosEntidad())
+                MigradorLocal.ejecutar(c, a)?.let { avisar(it); refrescar() }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("MPAZ", "No se pudo guardar el ticket ${t.codigo}", e)
+                avisar("No se pudieron migrar los datos locales: ${mensajeDe(e)}")
             }
         }
     }
 
-    private fun ahora() = System.currentTimeMillis()
-    fun usuario(id: Int?): Usuario? = usuarios.firstOrNull { it.id == id }
-    fun autenticar(u: String, c: String): Usuario? =
-        usuarios.firstOrNull { it.usuario == u.trim().lowercase() && it.clave == c }
-
-    fun crear(
-        s: Usuario, titulo: String, desc: String, cat: Categoria,
-        sub: String, ubic: String, fotos: List<String>
-    ): Ticket {
-        contador++
-        val t = Ticket(
-            id = contador, codigo = "MPAZ-%04d".format(contador), titulo = titulo, descripcion = desc,
-            categoria = cat, subcategoria = sub, ubicacion = ubic, fotos = fotos,
-            solicitanteId = s.id, creado = ahora(),
-            historial = listOf(
-                Evento(
-                    ahora(), "Ticket creado",
-                    "Categoría: ${cat.etiqueta} · $sub\nUbicación: $ubic\nFotografías adjuntas: ${fotos.size}",
-                    "${s.nombre} · ${s.cargo}"
-                )
-            )
-        )
-        _tickets.update { it + t }
-        guardar(t.id)
-        return t
+    // ------------------------------------------------------------------ operaciones
+    /** Crea el ticket en el servidor (sube antes las fotos). Lanza excepción si falla. */
+    suspend fun crear(
+        titulo: String, desc: String, cat: Categoria, sub: String, ubic: String, fotos: List<String>
+    ): Ticket = cola.withLock {
+        val a = apis ?: throw IllegalStateException("RepositorioTickets no fue iniciado")
+        val refs = fotos.map { FotosRemotas.subir(a.archivos, it) }
+        val t = a.tickets.crear(SolicitudCrear(titulo, desc, cat, sub, ubic, refs))
+        reemplazar(t)
+        t
     }
 
-    /** detalle, recibe el ticket ANTES del cambio, para poder explicar "de X a Y". */
-    private fun modificar(
-        id: Int, autor: Usuario, titulo: String?,
-        detalle: (Ticket) -> String = { "" },
-        cambio: (Ticket) -> Ticket
-    ) {
-        _tickets.update { lista ->
-            lista.map { t ->
-                if (t.id != id) t else {
-                    val n = cambio(t)
-                    if (titulo == null) n
-                    else n.copy(historial = n.historial + Evento(ahora(), titulo, detalle(t), "${autor.nombre} · ${autor.cargo}"))
+    fun priorizar(id: Int, cat: Categoria, prio: Prioridad) =
+        ejecutar { it.tickets.priorizar(id, SolicitudPrioridad(cat, prio)) }
+
+    fun asignar(id: Int, resp: Usuario) =
+        ejecutar { it.tickets.asignar(id, SolicitudAsignacion(resp.id)) }
+
+    fun cambiarEstado(id: Int, nuevo: Estado) =
+        ejecutar { it.tickets.cambiarEstado(id, SolicitudEstado(nuevo)) }
+
+    fun comentar(id: Int, texto: String) =
+        ejecutar { it.tickets.comentar(id, SolicitudComentario(texto)) }
+
+    fun registrarAvance(id: Int, acciones: String, materiales: String) =
+        ejecutar { it.tickets.registrarAvance(id, SolicitudAvance(acciones, materiales)) }
+
+    fun agregarEvidencia(id: Int, ruta: String) =
+        ejecutar { a -> a.tickets.agregarEvidencia(id, SolicitudEvidencia(FotosRemotas.subir(a.archivos, ruta))) }
+
+    /** Archivo para mostrar una foto (local, o descargado del servidor si es una referencia "archivo:<id>"). */
+    suspend fun archivoLocal(ref: String): File? = FotosRemotas.archivoLocal(contexto, apis?.archivos, ref)
+
+    // ------------------------------------------------------------------ internos
+    private fun ejecutar(bloque: suspend (Apis) -> Ticket) {
+        val a = apis ?: return
+        alcance.launch {
+            cola.withLock {
+                try {
+                    reemplazar(bloque(a))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    avisar(mensajeDe(e))
+                    try { _tickets.value = a.tickets.listar() } catch (x: CancellationException) { throw x } catch (x: Exception) { }
                 }
             }
         }
-        guardar(id)
     }
 
-    fun priorizar(id: Int, admin: Usuario, cat: Categoria, prio: Prioridad) =
-        modificar(id, admin, "Categoría y prioridad definidas",
-            detalle = { t ->
-                buildString {
-                    append("Categoría: ${t.categoria.etiqueta} → ${cat.etiqueta}")
-                    append("\nPrioridad: ${t.prioridad.etiqueta} → ${prio.etiqueta}")
-                    if (t.estado == Estado.PENDIENTE) append("\nEstado: Pendiente → Revisado")
-                }
-            }
-        ) {
-            it.copy(
-                categoria = cat,
-                subcategoria = if (cat == it.categoria) it.subcategoria else Catalogo.subcategorias.getValue(cat).first(),
-                prioridad = prio,
-                estado = if (it.estado == Estado.PENDIENTE) Estado.REVISADO else it.estado
-            )
-        }
+    private fun reemplazar(t: Ticket) {
+        _tickets.update { lista -> if (lista.any { it.id == t.id }) lista.map { if (it.id == t.id) t else it } else lista + t }
+    }
 
-    fun asignar(id: Int, admin: Usuario, resp: Usuario) =
-        modificar(id, admin, "Asignación de responsable",
-            detalle = { t ->
-                val anterior = usuario(t.asignadoA)
-                buildString {
-                    if (anterior == null) append("Responsable asignado: ${resp.nombre} (${resp.cargo})")
-                    else append("Reasignado de ${anterior.nombre} a ${resp.nombre} (${resp.cargo})")
-                    if (t.estado in listOf(Estado.PENDIENTE, Estado.REVISADO)) append("\nEstado: ${t.estado.etiqueta} → Asignado")
-                }
-            }
-        ) {
-            it.copy(
-                asignadoA = resp.id, fechaAsignacion = ahora(),
-                estado = if (it.estado in listOf(Estado.PENDIENTE, Estado.REVISADO, Estado.ASIGNADO)) Estado.ASIGNADO else it.estado
-            )
-        }
+    private fun avisar(texto: String) {
+        ultimoAviso = texto
+        contexto?.let { Toast.makeText(it, texto, Toast.LENGTH_LONG).show() }
+    }
 
-    fun cambiarEstado(id: Int, autor: Usuario, nuevo: Estado) =
-        modificar(id, autor, "Cambio de estado",
-            detalle = { t ->
-                "De «${t.estado.etiqueta}» a «${nuevo.etiqueta}»" + when (nuevo) {
-                    Estado.SOLUCIONADO -> "\nSe registró la fecha de solución."
-                    Estado.CERRADO -> "\nSe confirmó la solución y se registró la fecha de cierre."
-                    Estado.CANCELADO -> "\nEl ticket fue cancelado."
-                    else -> ""
-                }
-            }
-        ) {
-            it.copy(
-                estado = nuevo,
-                fechaSolucion = if (nuevo == Estado.SOLUCIONADO) ahora() else it.fechaSolucion,
-                fechaCierre = if (nuevo == Estado.CERRADO) ahora() else it.fechaCierre
-            )
-        }
+    /** Mensaje para el usuario según el tipo de error. */
+    internal fun mensajeDe(e: Throwable): String = when (e) {
+        is HttpException -> mensajeDelServidor(e)
+        is IOException -> "Sin conexión con el servidor. Revise su internet e intente de nuevo."
+        else -> "Ocurrió un error inesperado."
+    }
 
-    fun comentar(id: Int, autor: Usuario, texto: String) =
-        modificar(id, autor, null) {
-            it.copy(comentarios = it.comentarios + Comentario(autor.nombre, autor.rol, texto, ahora()))
-        }
-
-    fun registrarAvance(id: Int, autor: Usuario, acciones: String, materiales: String) =
-        modificar(id, autor, "Acciones registradas",
-            detalle = {
-                "Acciones realizadas: ${acciones.ifBlank { "(sin descripción)" }}" +
-                        "\nMateriales o información requerida: ${materiales.ifBlank { "ninguna" }}"
-            }
-        ) { it.copy(acciones = acciones, materiales = materiales) }
-
-    fun agregarEvidencia(id: Int, autor: Usuario, ruta: String) =
-        modificar(id, autor, "Evidencia adjuntada",
-            detalle = { "Se adjuntó una fotografía de la reparación (total de evidencias: ${it.evidencia.size + 1})." }
-        ) { it.copy(evidencia = it.evidencia + ruta) }
-
-    /** Tickets de ejemplo (solo se crean la primera vez que se abre la app). */
-    private fun sembrar() {
-        val (ana, luis, admin, pedro) = usuarios
-        crear(ana, "Proyector no enciende", "El proyector no enciende desde el lunes.",
-            Categoria.TECNOLOGIA, "Proyector", "Sala de clases - 5.º A", emptyList())
-        val t2 = crear(luis, "Sillas con patas sueltas", "Dos sillas inestables en la zona de lectura.",
-            Categoria.MOBILIARIO, "Sillas", "Biblioteca - Zona de lectura", emptyList())
-        priorizar(t2.id, admin, Categoria.MOBILIARIO, Prioridad.MEDIA)
-        asignar(t2.id, admin, pedro)
-        val t3 = crear(ana, "Filtración de agua", "Gotea agua desde el techo del baño.",
-            Categoria.INFRAESTRUCTURA, "Plomería / baños", "Baños - Primer piso", emptyList())
-        priorizar(t3.id, admin, Categoria.INFRAESTRUCTURA, Prioridad.ALTA)
-        asignar(t3.id, admin, pedro)
-        cambiarEstado(t3.id, pedro, Estado.EN_PROCESO)
+    private fun mensajeDelServidor(e: HttpException): String {
+        if (e.code() == 401) return "Su sesión venció. Cierre sesión y vuelva a ingresar."
+        val cuerpo = try { e.response()?.errorBody()?.string() } catch (x: Exception) { null }
+        val mensaje = try { JsonParser.parseString(cuerpo).asJsonObject.get("message")?.asString } catch (x: Exception) { null }
+        return mensaje?.takeIf { it.isNotBlank() } ?: "El servidor respondió con error (${e.code()})."
     }
 }

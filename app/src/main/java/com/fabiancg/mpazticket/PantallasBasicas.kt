@@ -17,7 +17,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import com.fabiancg.mpazticket.clima.TarjetaClima
 import com.fabiancg.mpazticket.ui.theme.AzulClaroMPAZ
 import com.fabiancg.mpazticket.ui.theme.AzulMPAZ
@@ -30,6 +33,8 @@ fun PantallaLogin(vm: TicketViewModel, onOk: () -> Unit) {
     var clave by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var verCuentas by remember { mutableStateOf(false) }
+    var cargando by remember { mutableStateOf(false) }
+    val alcance = rememberCoroutineScope()
 
     // El título entra deslizándose desde la izquierda (como el ejemplo de desplazamiento).
     var listo by remember { mutableStateOf(false) }
@@ -40,7 +45,7 @@ fun PantallaLogin(vm: TicketViewModel, onOk: () -> Unit) {
         label = "Entrada del título"
     )
 
-    // El botón cambia de color cuando los campos están completos.
+    // El botón cambia de color cuando los campos están completos (como el ejemplo de color).
     val completo = usuario.isNotBlank() && clave.isNotBlank()
     val colorBoton by animateColorAsState(
         targetValue = if (completo) MoradoMPAZ else Color.Gray,
@@ -78,10 +83,23 @@ fun PantallaLogin(vm: TicketViewModel, onOk: () -> Unit) {
                 ) { Text(error.orEmpty(), color = MaterialTheme.colorScheme.error) }
                 Aparecer(2) {
                     Button(
-                        onClick = { if (vm.login(usuario, clave)) onOk() else error = "Usuario o clave incorrectos" },
+                        onClick = {
+                            // El login se hace en el servidor (usuarios-service), por eso es asíncrono.
+                            alcance.launch {
+                                cargando = true
+                                error = null
+                                when (val r = vm.login(usuario, clave)) {
+                                    ResultadoLogin.Correcto -> onOk()
+                                    ResultadoLogin.Incorrecto -> error = "Usuario o clave incorrectos"
+                                    is ResultadoLogin.Fallo -> error = r.mensaje
+                                }
+                                cargando = false
+                            }
+                        },
+                        enabled = !cargando,
                         colors = ButtonDefaults.buttonColors(containerColor = colorBoton),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Ingresar") }
+                    ) { Text(if (cargando) "Conectando…" else "Ingresar") }
                 }
                 Aparecer(3) {
                     Column {
@@ -244,6 +262,8 @@ fun PantallaCrear(vm: TicketViewModel, onVolver: () -> Unit) {
     val fotos = remember { mutableStateListOf<String>() }
     var error by remember { mutableStateOf<String?>(null) }
     var codigoCreado by remember { mutableStateOf<String?>(null) }
+    var enviando by remember { mutableStateOf(false) }
+    val alcance = rememberCoroutineScope()
 
     // El botón pasa de gris a morado cuando el formulario es válido.
     val valido = titulo.trim().length >= 5 && desc.trim().length >= 10
@@ -312,13 +332,26 @@ fun PantallaCrear(vm: TicketViewModel, onVolver: () -> Unit) {
                                 else -> {
                                     error = null
                                     val lugar = if (detalleUbic.isBlank()) ubic else "$ubic - ${detalleUbic.trim()}"
-                                    codigoCreado = vm.crear(titulo.trim(), desc.trim(), cat, sub, lugar, fotos.toList())
+                                    // El ticket se crea en el servidor (tickets-service); primero se suben las fotos.
+                                    alcance.launch {
+                                        enviando = true
+                                        try {
+                                            codigoCreado = vm.crear(titulo.trim(), desc.trim(), cat, sub, lugar, fotos.toList())
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (e: Exception) {
+                                            error = vm.mensajeDe(e)
+                                        } finally {
+                                            enviando = false
+                                        }
+                                    }
                                 }
                             }
                         },
+                        enabled = !enviando,
                         colors = ButtonDefaults.buttonColors(containerColor = colorEnviar),
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Enviar reporte") }
+                    ) { Text(if (enviando) "Enviando…" else "Enviar reporte") }
                     Text(AVISO_EMERGENCIA, style = MaterialTheme.typography.bodySmall)
                 }
             }

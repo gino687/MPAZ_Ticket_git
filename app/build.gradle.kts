@@ -61,10 +61,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 
     implementation("androidx.compose.material:material-icons-core")
-    // [CLIMA] son los iconos
+    // [CLIMA] iconos de sol, nube, gota, viento y actualizar
     implementation("androidx.compose.material:material-icons-extended")
 
-
+    // [CORRECCIÓN] Room (ya estaba en libs.versions.toml pero no se usaba en este módulo)
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
@@ -72,6 +72,7 @@ dependencies {
     // [API EXTERNA] Retrofit + conversor JSON
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.gson)
+    implementation(libs.okhttp)
 
     // [PRUEBAS] servidor falso para probar Retrofit y utilidades de corrutinas
     testImplementation(libs.okhttp.mockwebserver)

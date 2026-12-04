@@ -1,5 +1,8 @@
 package com.fabiancg.mpazticket
 
+import com.fabiancg.mpazticket.red.Apis
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 
 /** DAO falso en memoria. Solo se usa en test/, nunca en la aplicación (igual que FakeProductoDao). */
@@ -46,26 +49,16 @@ class FakeTicketDao : TicketDao() {
     }
 }
 
-/** Deja el repositorio con la base falsa vacía: se cargan los 5 usuarios y los 3 tickets de ejemplo. */
-fun repoLimpio(): FakeTicketDao {
+/** Deja el repositorio conectado a un servidor falso en memoria (FakeBackend), con 5 usuarios y 3 tickets. */
+fun repoConBackend(): FakeBackend {
     RepositorioTickets.reiniciarParaPruebas()
-    val fake = FakeTicketDao()
-    RepositorioTickets.iniciarCon(fake)
+    val fake = FakeBackend()
+    RepositorioTickets.iniciarCon(Apis(fake, fake, fake), CoroutineScope(Dispatchers.Unconfined))
     return fake
 }
 
 fun ticketDe(id: Int): Ticket = RepositorioTickets.tickets.value.first { it.id == id }
 fun usuarioDe(id: Int): Usuario = RepositorioTickets.usuario(id)!!
-
-/** Espera (máx. 3 s) a que se cumpla una condición: el repositorio guarda en un hilo aparte. */
-fun esperarHasta(maxMs: Long = 3000, condicion: () -> Boolean): Boolean {
-    val fin = System.currentTimeMillis() + maxMs
-    while (System.currentTimeMillis() < fin) {
-        if (condicion()) return true
-        Thread.sleep(20)
-    }
-    return condicion()
-}
 
 fun ticketEjemplo() = Ticket(
     id = 7, codigo = "MPAZ-0007", titulo = "Titulo", descripcion = "Desc",

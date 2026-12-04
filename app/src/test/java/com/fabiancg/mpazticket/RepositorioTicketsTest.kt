@@ -1,181 +1,168 @@
 package com.fabiancg.mpazticket
 
+import com.fabiancg.mpazticket.red.SesionApi
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
+import java.io.IOException
 
 /**
- * Pruebas de RepositorioTickets (sin emulador, con FakeTicketDao). Cada @Before parte con los datos de ejemplo:
- * usuarios 1 ana, 2 luis, 3 admin, 4 pedro, 5 tecnico; tickets 1 (pendiente), 2 (asignado a pedro), 3 (en proceso).
- * CÓMO VERIFICAR: en RepositorioTickets.crear cambie "MPAZ-%04d" por "MPAZ-%03d":
- * crearGeneraCodigoConFormatoMpaz debe fallar. Revierta el cambio.
+ * Pruebas de RepositorioTickets (cliente de los microservicios) con un servidor falso en memoria (FakeBackend).
+ * Cada @Before parte con 5 usuarios (1 ana, 2 luis, 3 admin, 4 pedro, 5 tecnico) y 3 tickets en el "servidor".
+ * Las reglas de negocio y los permisos ya no están en la app: se prueban en backend/tickets-service (mvn test).
+ * CÓMO VERIFICAR: en RepositorioTickets.autenticar cambie "usuario.trim().lowercase()" por "usuario":
+ * autenticarIgnoraMayusculasYEspacios debe fallar. Revierta el cambio.
  */
 class RepositorioTicketsTest {
-    @Before fun preparar() { repoLimpio() }
+    private lateinit var servidor: FakeBackend
 
-    // ---------- iniciar / iniciarCon
-    /* Comprueba que la primera vez que se abre la app (base vacía) se creen los 5 usuarios y los 3 tickets de ejemplo. */
-    @Test fun iniciarEnBaseVaciaCargaUsuariosYTicketsDeEjemplo() {
+    @Before fun preparar() { servidor = repoConBackend() }
+
+    private fun entrar(usuario: String) = runBlocking { RepositorioTickets.autenticar(usuario, "1234") }
+
+    // ---------- sesión
+    /* Comprueba que un login correcto devuelva al usuario con su rol. */
+    @Test fun autenticarConDatosCorrectosDevuelveElUsuario() {
+        assertEquals(Rol.ADMINISTRADOR, entrar("admin")?.rol)
+    }
+
+    /* Comprueba que, al entrar, se descarguen los usuarios y los tickets del servidor. */
+    @Test fun autenticarCargaUsuariosYTicketsDelServidor() {
+        entrar("ana")
         assertEquals(5, RepositorioTickets.usuarios.size)
         assertEquals(3, RepositorioTickets.tickets.value.size)
     }
 
-    /* Comprueba que, si la base ya tiene datos, se carguen esos datos y no los de ejemplo. */
-    @Test fun iniciarConBaseExistenteCargaLosDatosGuardados() {
-        RepositorioTickets.reiniciarParaPruebas()
-        val fake = FakeTicketDao().also { it.precargar() }
-        RepositorioTickets.iniciarCon(fake)
-        assertEquals(1, RepositorioTickets.usuarios.size)
-        assertEquals("MPAZ-0007", RepositorioTickets.tickets.value.single().codigo)
+    /* Comprueba que el token de sesión quede guardado para enviarlo en las siguientes peticiones. */
+    @Test fun autenticarGuardaElTokenDeSesion() {
+        entrar("ana")
+        assertEquals("token-ana", SesionApi.token)
     }
 
-    /* Comprueba que el siguiente ticket continúe la numeración (MPAZ-0008 si el último era el 7), sin repetir códigos. */
-    @Test fun iniciarContinuaElContadorDesdeElMayorId() {
-        RepositorioTickets.reiniciarParaPruebas()
-        RepositorioTickets.iniciarCon(FakeTicketDao().also { it.precargar() })
-        val nuevo = RepositorioTickets.crear(usuarioDe(1), "Titulo", "Desc", Categoria.OTRA, "Otra", "Patio", emptyList())
-        assertEquals("MPAZ-0008", nuevo.codigo)
+    /* Comprueba que el login ignore mayúsculas y espacios sobrantes en el usuario. */
+    @Test fun autenticarIgnoraMayusculasYEspacios() {
+        assertNotNull(runBlocking { RepositorioTickets.autenticar("  ANA ", "1234") })
     }
 
-    /* Comprueba que reiniciarParaPruebas deje sin usuarios ni tickets, para que cada prueba parta desde cero. */
-    @Test fun reiniciarParaPruebasDejaTodoVacio() {
-        RepositorioTickets.reiniciarParaPruebas()
+    /* Comprueba que una clave incorrecta devuelva null y no deje sesión iniciada. */
+    @Test fun autenticarConClaveIncorrectaDevuelveNulo() {
+        assertNull(runBlocking { RepositorioTickets.autenticar("ana", "0000") })
+        assertNull(SesionApi.token)
+    }
+
+    /* Comprueba que, sin conexión con el servidor, el login falle con un error de red. */
+    @Test fun autenticarSinConexionLanzaErrorDeRed() {
+        servidor.error = IOException("sin red")
+        val fallo = runCatching { runBlocking { RepositorioTickets.autenticar("ana", "1234") } }.exceptionOrNull()
+        assertTrue(fallo is IOException)
+    }
+
+    /* Comprueba que cerrar sesión borre el token y los tickets de la memoria. */
+    @Test fun cerrarSesionBorraElTokenYLosTickets() {
+        entrar("ana")
+        RepositorioTickets.cerrarSesion()
+        assertNull(SesionApi.token)
         assertTrue(RepositorioTickets.tickets.value.isEmpty())
-        assertTrue(RepositorioTickets.usuarios.isEmpty())
     }
 
-    // ---------- usuario / autenticar
-    /* Comprueba que se encuentre un usuario a partir de su id. */
-    @Test fun usuarioEncuentraPorId() {
+    /* Comprueba que se encuentre un usuario por su id y que un id nulo devuelva null. */
+    @Test fun usuarioBuscaPorIdYAceptaNulo() {
+        entrar("ana")
         assertEquals("Ana Rojas", RepositorioTickets.usuario(1)?.nombre)
-    }
-
-    /* Comprueba que un id nulo (ticket sin responsable) devuelva null en vez de fallar. */
-    @Test fun usuarioConIdNuloDevuelveNulo() {
         assertNull(RepositorioTickets.usuario(null))
     }
 
-    /* Comprueba que el login con usuario y clave correctos devuelva al usuario con su rol. */
-    @Test fun autenticarConDatosCorrectosDevuelveElUsuario() {
-        assertEquals(Rol.ADMINISTRADOR, RepositorioTickets.autenticar("admin", "1234")?.rol)
-    }
-
-    /* Comprueba que el login funcione aunque el usuario se escriba con mayúsculas o espacios sobrantes. */
-    @Test fun autenticarIgnoraMayusculasYEspaciosDelUsuario() {
-        assertNotNull(RepositorioTickets.autenticar("  ANA ", "1234"))
-    }
-
-    /* Comprueba que una clave incorrecta no permita entrar (devuelve null). */
-    @Test fun autenticarConClaveIncorrectaDevuelveNulo() {
-        assertNull(RepositorioTickets.autenticar("ana", "0000"))
-    }
-
-    // ---------- crear
-    /* Comprueba que el primer ticket nuevo reciba el código MPAZ-0004 (con ceros a la izquierda). */
-    @Test fun crearGeneraCodigoConFormatoMpaz() {
-        val t = RepositorioTickets.crear(usuarioDe(1), "Titulo", "Desc", Categoria.OTRA, "Otra", "Patio", emptyList())
-        assertEquals("MPAZ-0004", t.codigo)
-    }
-
-    /* Comprueba que un ticket nuevo quede Pendiente, con un evento "Ticket creado" y agregado a la lista. */
-    @Test fun crearDejaElTicketPendienteConHistorialInicial() {
-        val t = RepositorioTickets.crear(usuarioDe(1), "Titulo", "Desc", Categoria.OTRA, "Otra", "Patio", emptyList())
-        assertEquals(Estado.PENDIENTE, t.estado)
-        assertEquals("Ticket creado", t.historial.single().titulo)
+    /* Comprueba que refrescar traiga los cambios hechos por otros dispositivos. */
+    @Test fun refrescarTraeLosCambiosDelServidor() {
+        entrar("admin")
+        servidor.ticketsBd.add(ticketDe(1).copy(id = 9, codigo = "MPAZ-0009"))
+        runBlocking { RepositorioTickets.refrescar() }
         assertEquals(4, RepositorioTickets.tickets.value.size)
     }
 
-    /* Comprueba que el ticket nuevo también se guarde en la base de datos (espera hasta 3 segundos porque se guarda en segundo plano). */
-    @Test fun crearGuardaElTicketEnLaBaseDeDatos() {
-        val fake = repoLimpio()
-        val t = RepositorioTickets.crear(usuarioDe(1), "Titulo", "Desc", Categoria.OTRA, "Otra", "Patio", emptyList())
-        assertTrue(esperarHasta { fake.ticketsGuardados.any { it.id == t.id } })
+    // ---------- operaciones
+    /* Comprueba que crear envíe el ticket al servidor y lo agregue a la lista con el código que este asigna. */
+    @Test fun crearEnviaElTicketYLoAgregaALaLista() {
+        entrar("ana")
+        val t = runBlocking { RepositorioTickets.crear("Titulo", "Descripcion larga", Categoria.OTRA, "Otra", "Patio", emptyList()) }
+        assertEquals("MPAZ-0004", t.codigo)
+        assertEquals(4, RepositorioTickets.tickets.value.size)
+        assertEquals(4, servidor.ticketsBd.size)
     }
 
-    // ---------- priorizar
-    /* Comprueba que el administrador pueda definir la prioridad y que el ticket pase de Pendiente a Revisado. */
-    @Test fun priorizarDefinePrioridadYPasaDePendienteARevisado() {
-        RepositorioTickets.priorizar(1, usuarioDe(3), Categoria.TECNOLOGIA, Prioridad.URGENTE)
+    /* Comprueba que priorizar reemplace el ticket con la respuesta del servidor. */
+    @Test fun priorizarReemplazaElTicketConLaRespuestaDelServidor() {
+        entrar("admin")
+        RepositorioTickets.priorizar(1, Categoria.TECNOLOGIA, Prioridad.URGENTE)
         assertEquals(Prioridad.URGENTE, ticketDe(1).prioridad)
         assertEquals(Estado.REVISADO, ticketDe(1).estado)
     }
 
-    /* Comprueba que, al cambiar la categoría, la subcategoría se ajuste a la primera de la nueva categoría. */
-    @Test fun priorizarConOtraCategoriaUsaSuPrimeraSubcategoria() {
-        RepositorioTickets.priorizar(1, usuarioDe(3), Categoria.MOBILIARIO, Prioridad.BAJA)
-        assertEquals("Sillas", ticketDe(1).subcategoria)
+    /* Comprueba que asignar deje al responsable elegido en el ticket. */
+    @Test fun asignarDejaAlResponsableEnElTicket() {
+        entrar("admin")
+        RepositorioTickets.asignar(1, usuarioDe(5))
+        assertEquals(5, ticketDe(1).asignadoA)
     }
 
-    // ---------- asignar
-    /* Comprueba que al asignar un ticket quede el responsable, el estado Asignado y la fecha de asignación. */
-    @Test fun asignarPonceResponsableYEstadoAsignado() {
-        RepositorioTickets.asignar(1, usuarioDe(3), usuarioDe(4))
-        assertEquals(4, ticketDe(1).asignadoA)
-        assertEquals(Estado.ASIGNADO, ticketDe(1).estado)
-        assertNotNull(ticketDe(1).fechaAsignacion)
+    /* Comprueba que cambiar el estado actualice el ticket. */
+    @Test fun cambiarEstadoActualizaElTicket() {
+        entrar("pedro")
+        RepositorioTickets.cambiarEstado(3, Estado.SOLUCIONADO)
+        assertEquals(Estado.SOLUCIONADO, ticketDe(3).estado)
     }
 
-    /* Comprueba que al reasignar un ticket el historial diga de qué responsable a cuál se cambió. */
-    @Test fun reasignarRegistraElCambioEnElHistorial() {
-        RepositorioTickets.asignar(2, usuarioDe(3), usuarioDe(5))
-        assertTrue(ticketDe(2).historial.last().detalle.contains("Reasignado de Pedro Díaz a Marta Vega"))
+    /* Comprueba que un comentario nuevo aparezca en el ticket. */
+    @Test fun comentarAgregaElComentario() {
+        entrar("ana")
+        RepositorioTickets.comentar(1, "Hola")
+        assertEquals("Hola", ticketDe(1).comentarios.single().texto)
     }
 
-    // ---------- cambiarEstado
-    /* Comprueba que al marcar un ticket como Solucionado se guarde la fecha de solución. */
-    @Test fun cambiarEstadoASolucionadoRegistraFechaDeSolucion() {
-        RepositorioTickets.cambiarEstado(3, usuarioDe(4), Estado.SOLUCIONADO)
-        assertNotNull(ticketDe(3).fechaSolucion)
-    }
-
-    /* Comprueba que al cerrar un ticket se guarde la fecha de cierre. */
-    @Test fun cambiarEstadoACerradoRegistraFechaDeCierre() {
-        RepositorioTickets.cambiarEstado(3, usuarioDe(3), Estado.CERRADO)
-        assertNotNull(ticketDe(3).fechaCierre)
-    }
-
-    /* Comprueba que el historial explique el cambio con el formato "De «X» a «Y»". */
-    @Test fun cambiarEstadoExplicaDeQueEstadoAQueEstado() {
-        RepositorioTickets.cambiarEstado(3, usuarioDe(4), Estado.SOLUCIONADO)
-        assertTrue(ticketDe(3).historial.last().detalle.startsWith("De «En proceso» a «Solucionado»"))
-    }
-
-    // ---------- comentar
-    /* Comprueba que un comentario nuevo se agregue al ticket con el nombre de quien lo escribió. */
-    @Test fun comentarAgregaElComentarioConSuAutor() {
-        RepositorioTickets.comentar(1, usuarioDe(1), "Hola")
-        assertEquals("Ana Rojas", ticketDe(1).comentarios.single().autor)
-    }
-
-    /* Comprueba que comentar no ensucie el historial de cambios (solo se guarda el comentario). */
-    @Test fun comentarNoAgregaEventosAlHistorial() {
-        RepositorioTickets.comentar(1, usuarioDe(1), "Hola")
-        assertEquals(1, ticketDe(1).historial.size)
-    }
-
-    // ---------- registrarAvance
-    /* Comprueba que el responsable pueda guardar las acciones realizadas y los materiales que necesita. */
+    /* Comprueba que registrar un avance guarde las acciones y los materiales. */
     @Test fun registrarAvanceGuardaAccionesYMateriales() {
-        RepositorioTickets.registrarAvance(3, usuarioDe(4), "Cambié la llave", "Sellante")
+        entrar("pedro")
+        RepositorioTickets.registrarAvance(3, "Cambié la llave", "Sellante")
         assertEquals("Cambié la llave", ticketDe(3).acciones)
         assertEquals("Sellante", ticketDe(3).materiales)
     }
 
-    /* Comprueba que, si no se piden materiales, el historial diga "ninguna". */
-    @Test fun registrarAvanceSinMaterialesLoIndicaEnElHistorial() {
-        RepositorioTickets.registrarAvance(3, usuarioDe(4), "Cambié la llave", "")
-        assertTrue(ticketDe(3).historial.last().detalle.contains("ninguna"))
+    /* Comprueba que una evidencia que ya es una referencia del servidor se agregue sin volver a subirla. */
+    @Test fun agregarEvidenciaConReferenciaNoSubeLaFoto() {
+        entrar("pedro")
+        RepositorioTickets.agregarEvidencia(3, "archivo:77")
+        assertEquals(listOf("archivo:77"), ticketDe(3).evidencia)
+        assertEquals(0, servidor.archivosSubidos)
     }
 
-    // ---------- agregarEvidencia
-    /* Comprueba que la foto de evidencia se agregue al ticket y quede registrada en el historial. */
-    @Test fun agregarEvidenciaAnadeLaRutaDeLaFoto() {
-        RepositorioTickets.agregarEvidencia(3, usuarioDe(4), "/ruta.jpg")
-        assertEquals(listOf("/ruta.jpg"), ticketDe(3).evidencia)
-        assertFalse(ticketDe(3).historial.isEmpty())
+    // ---------- errores
+    /* Comprueba que, si el servidor falla, se avise al usuario y la lista no cambie. */
+    @Test fun unErrorDelServidorAvisaYNoCambiaLosTickets() {
+        entrar("admin")
+        servidor.error = IOException("sin red")
+        RepositorioTickets.priorizar(1, Categoria.TECNOLOGIA, Prioridad.URGENTE)
+        assertTrue(RepositorioTickets.ultimoAviso!!.startsWith("Sin conexión"))
+        assertEquals(Prioridad.SIN_DEFINIR, ticketDe(1).prioridad)
+    }
+
+    /* Comprueba que el mensaje de error del servidor (por ejemplo un permiso denegado) se muestre tal cual. */
+    @Test fun mensajeDeUsaElTextoQueEnviaElServidor() {
+        val cuerpo = """{"message":"Su rol no permite esta operacion"}""".toResponseBody("application/json".toMediaType())
+        val e = HttpException(Response.error<Any>(403, cuerpo))
+        assertEquals("Su rol no permite esta operacion", RepositorioTickets.mensajeDe(e))
+    }
+
+    /* Comprueba que una sesión vencida (401) pida volver a ingresar. */
+    @Test fun mensajeDeSesionVencidaPideVolverAIngresar() {
+        val e = HttpException(Response.error<Any>(401, "".toResponseBody(null)))
+        assertTrue(RepositorioTickets.mensajeDe(e).startsWith("Su sesión venció"))
     }
 }

@@ -291,18 +291,24 @@ fun Miniaturas(rutas: List<String>) {
     var visor by remember { mutableStateOf<Int?>(null) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         rutas.forEachIndexed { indice, ruta ->
-            val img = remember(ruta) {
-                BitmapFactory.decodeFile(ruta, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
+            // La foto puede ser local (ruta del teléfono) o del servidor ("archivo:<id>"): se carga en segundo plano.
+            val img by produceState<ImageBitmap?>(null, ruta) {
+                value = RepositorioTickets.archivoLocal(ruta)?.let { f ->
+                    withContext(Dispatchers.IO) {
+                        BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
+                    }
+                }
             }
             val visible = remember(ruta) { MutableTransitionState(false).apply { targetState = true } }
-            if (img != null) {
+            val imagen = img
+            if (imagen != null) {
                 AnimatedVisibility(
                     visibleState = visible,
                     enter = expandHorizontally(tween(500)) + fadeIn(tween(500)),
                     exit = shrinkHorizontally(tween(300)) + fadeOut(tween(300))
                 ) {
                     Image(
-                        bitmap = img, contentDescription = "Fotografía adjunta",
+                        bitmap = imagen, contentDescription = "Fotografía adjunta",
                         modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).clickable { visor = indice },
                         contentScale = ContentScale.Crop
                     )
@@ -313,7 +319,13 @@ fun Miniaturas(rutas: List<String>) {
     visor?.let { VisorFotos(rutas, it) { visor = null } }
 }
 
-// --------------------- Visor de fotos a pantalla completa ---------------------
+// --------------------- Visor de fotos a pantalla completa (estilo Twitter) ---------------------
+/**
+ * Visor a pantalla completa: fondo negro, deslizar a los lados para ver las otras fotos, pellizcar o doble toque
+ * para ampliar, y botón X (o el botón Atrás del teléfono) para cerrar.
+ * CÓMO VERIFICAR: abra un ticket con fotos (o cree uno con fotos), toque una miniatura y compruebe que se abre en
+ * pantalla completa. Pruebe: pellizcar para acercar, doble toque para acercar/alejar y deslizar para cambiar de foto.
+ */
 @Composable
 fun VisorFotos(rutas: List<String>, inicio: Int, onCerrar: () -> Unit) {
     Dialog(onDismissRequest = onCerrar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -331,10 +343,10 @@ fun VisorFotos(rutas: List<String>, inicio: Int, onCerrar: () -> Unit) {
     }
 }
 
-/** Una foto con zoom **/
+/** Una foto con zoom: con un dedo (sin zoom) deja pasar el gesto para cambiar de foto; con dos dedos amplía. */
 @Composable
 private fun FotoAmpliable(ruta: String) {
-    val imagen by produceState<ImageBitmap?>(null, ruta) { value = withContext(Dispatchers.IO) { cargarBitmap(ruta, 2048) } }
+    val imagen by produceState<ImageBitmap?>(null, ruta) { value = RepositorioTickets.archivoLocal(ruta)?.let { f -> withContext(Dispatchers.IO) { cargarBitmap(f.path, 2048) } } }
     var escala by remember { mutableFloatStateOf(1f) }
     var desplazamiento by remember { mutableStateOf(Offset.Zero) }
     var tamano by remember { mutableStateOf(IntSize.Zero) }

@@ -1,0 +1,45 @@
+# Blueprint de Render: crea los dos microservicios (Spring Boot en Docker) a partir de este repositorio.
+# Uso: Render > New > Blueprint > elegir el repositorio de GitHub. Luego complete las variables marcadas
+# (sync: false) en cada servicio. Ver backend/README.md.
+services:
+  - type: web
+    name: mpaz-usuarios
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/usuarios-service/Dockerfile
+    dockerContext: ./backend/usuarios-service
+    healthCheckPath: /salud
+    envVars:
+      - key: DB_HOST          # host de Neon SIN "-pooler", ej. ep-xxxx.us-east-2.aws.neon.tech
+        sync: false
+      - key: DB_NAME          # ej. neondb
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET       # mínimo 32 caracteres; DEBE ser idéntico en tickets-service
+        sync: false
+      - key: CLAVE_INICIAL    # clave con que se crean los 5 usuarios iniciales (por defecto 1234)
+        sync: false
+
+  - type: web
+    name: mpaz-tickets
+    runtime: docker
+    plan: free
+    dockerfilePath: ./backend/tickets-service/Dockerfile
+    dockerContext: ./backend/tickets-service
+    healthCheckPath: /salud
+    envVars:
+      - key: DB_HOST
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET       # el mismo valor que en mpaz-usuarios
+        sync: false
+      - key: USUARIOS_URL     # URL de mpaz-usuarios, ej. https://mpaz-usuarios.onrender.com (sin "/" final)
+        sync: false

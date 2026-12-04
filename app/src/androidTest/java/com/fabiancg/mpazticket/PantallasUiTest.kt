@@ -11,9 +11,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
-import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.fabiancg.mpazticket.clima.ClimaActual
+import com.fabiancg.mpazticket.red.Apis
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import com.fabiancg.mpazticket.clima.ClimaApi
 import com.fabiancg.mpazticket.clima.ClimaRepositorio
 import com.fabiancg.mpazticket.clima.ClimaViewModel
@@ -35,24 +38,21 @@ private class ClimaFalsa(private val r: RespuestaClima?, private val e: Exceptio
 
 /**
  * Pruebas de interfaz (composables). Se ejecutan en el emulador/teléfono: clic derecho sobre este archivo > Run.
- * Usan una base Room EN MEMORIA: no tocan los datos reales de la app.
+ * Usan un servidor falso en memoria (FakeBackend): no necesitan internet ni tocan datos reales.
  * CÓMO VERIFICAR: en PantallaLogin cambie el texto "Usuario o clave incorrectos" por otro:
  * loginConClaveIncorrectaMuestraError debe fallar. Revierta el cambio.
  */
 class PantallasUiTest {
     @get:Rule val rule = createComposeRule()
-    private lateinit var db: BaseDatos
-
     @Before fun preparar() {
-        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        db = Room.inMemoryDatabaseBuilder(ctx, BaseDatos::class.java).build()
         RepositorioTickets.reiniciarParaPruebas()
-        RepositorioTickets.iniciarCon(db.ticketDao())
+        val fake = FakeBackend()
+        RepositorioTickets.iniciarCon(Apis(fake, fake, fake), CoroutineScope(Dispatchers.Unconfined))
     }
 
-    @After fun cerrar() { db.close() }
+    @After fun cerrar() { RepositorioTickets.reiniciarParaPruebas() }
 
-    private fun vmCon(usuario: String?) = TicketViewModel().apply { if (usuario != null) login(usuario, "1234") }
+    private fun vmCon(usuario: String?) = TicketViewModel().apply { if (usuario != null) runBlocking { login(usuario, "1234") } }
 
     // ---------- Login
     /* Comprueba que al ingresar una clave incorrecta aparezca el mensaje de error del login. */
@@ -61,7 +61,7 @@ class PantallasUiTest {
         rule.onNodeWithText("Usuario").performTextInput("ana")
         rule.onNodeWithText("Clave").performTextInput("mala")
         rule.onNodeWithText("Ingresar").performScrollTo().performClick()
-        rule.onNodeWithText("Usuario o clave incorrectos").assertExists()
+        rule.waitUntil(5_000) { runCatching { rule.onNodeWithText("Usuario o clave incorrectos").assertExists() }.isSuccess }
     }
 
     /* Comprueba que un login correcto avance a la siguiente pantalla (se llama una sola vez). */
@@ -71,6 +71,7 @@ class PantallasUiTest {
         rule.onNodeWithText("Usuario").performTextInput("ana")
         rule.onNodeWithText("Clave").performTextInput("1234")
         rule.onNodeWithText("Ingresar").performScrollTo().performClick()
+        rule.waitUntil(5_000) { ok == 1 }
         assertEquals(1, ok)
     }
 
