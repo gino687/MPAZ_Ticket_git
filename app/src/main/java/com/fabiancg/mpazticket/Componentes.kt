@@ -9,7 +9,28 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -23,7 +44,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.fabiancg.mpazticket.ui.theme.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -37,7 +63,10 @@ import java.util.Date
 import java.util.Locale
 
 // -----------------Colores y formatos-------------------------------------------
-val MoradoMPAZ = Color(0xFF6A1B9A)
+// Estilo retro celeste. MoradoMPAZ conserva su nombre para no tocar las demás pantallas, pero ahora es azul.
+val MoradoMPAZ = AzulMPAZ
+val FondoBarraMPAZ = Brush.verticalGradient(listOf(AzulClaroMPAZ, AzulMPAZ))
+val BordeMPAZ = BorderStroke(2.dp, AzulOscuroMPAZ)
 val GrisSalir = Color(0xFF757575)
 
 /** Único formato de fecha y hora */
@@ -50,9 +79,9 @@ const val AVISO_EMERGENCIA =
 
 fun colorEstado(e: Estado) = when (e) {
     Estado.PENDIENTE -> Color(0xFF757575)
-    Estado.REVISADO -> Color(0xFF3949AB)
-    Estado.ASIGNADO -> Color(0xFF8E24AA)
-    Estado.EN_PROCESO -> Color(0xFFEF6C00)
+    Estado.REVISADO -> Color(0xFF0AB6FF)
+    Estado.ASIGNADO -> Color(0xFFF85D07)
+    Estado.EN_PROCESO -> Color(0xFFF5C000)
     Estado.SOLUCIONADO -> Color(0xFF2E7D32)
     Estado.CERRADO -> Color(0xFF455A64)
     Estado.CANCELADO -> Color(0xFFC62828)
@@ -76,6 +105,7 @@ fun BarraMPAZ(
     onSalir: (() -> Unit)? = null
 ) {
     TopAppBar(
+        modifier = Modifier.background(FondoBarraMPAZ),
         title = {
             Column {
                 Text(titulo, fontWeight = FontWeight.Bold)
@@ -99,7 +129,8 @@ fun BarraMPAZ(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MoradoMPAZ,
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
             titleContentColor = Color.White,
             navigationIconContentColor = Color.White,
             actionIconContentColor = Color.White
@@ -112,6 +143,7 @@ fun BarraMPAZ(
 @Composable
 fun BarraSoloVolver(onVolver: () -> Unit) {
     TopAppBar(
+        modifier = Modifier.background(FondoBarraMPAZ),
         title = {},
         navigationIcon = {
             IconButton(onClick = onVolver) {
@@ -119,7 +151,8 @@ fun BarraSoloVolver(onVolver: () -> Unit) {
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MoradoMPAZ,
+            containerColor = Color.Transparent,
+            scrolledContainerColor = Color.Transparent,
             titleContentColor = Color.White,
             navigationIconContentColor = Color.White
         )
@@ -129,10 +162,16 @@ fun BarraSoloVolver(onVolver: () -> Unit) {
 /** Título principal debajo del header */
 @Composable
 fun TituloPantalla(texto: String, modifier: Modifier = Modifier) {
-    Text(
-        texto, modifier = modifier,
-        style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold
-    )
+    // Letra gruesa amarilla (#FFD35A) con contorno azul oscuro (la capa del contorno se oculta para los lectores y las pruebas).
+    val estilo = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Black)
+    Box(modifier) {
+        Text(
+            texto, color = AzulOscuroMPAZ,
+            style = estilo.copy(drawStyle = Stroke(width = 8f, join = StrokeJoin.Round)),
+            modifier = Modifier.clearAndSetSemantics { }
+        )
+        Text(texto, color = AmarilloTituloMPAZ, style = estilo)
+    }
 }
 
 // ---------------------Animaciones---------------------------------------
@@ -248,8 +287,10 @@ fun <T> SelectorFiltro(etiqueta: String, opciones: List<T>, seleccionado: T?, te
 @Composable
 fun Miniaturas(rutas: List<String>) {
     if (rutas.isEmpty()) return
+    // Foto abierta a pantalla completa (null = ninguna). Se abre al tocar una miniatura.
+    var visor by remember { mutableStateOf<Int?>(null) }
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        rutas.forEach { ruta ->
+        rutas.forEachIndexed { indice, ruta ->
             val img = remember(ruta) {
                 BitmapFactory.decodeFile(ruta, BitmapFactory.Options().apply { inSampleSize = 4 })?.asImageBitmap()
             }
@@ -262,13 +303,92 @@ fun Miniaturas(rutas: List<String>) {
                 ) {
                     Image(
                         bitmap = img, contentDescription = "Fotografía adjunta",
-                        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)),
+                        modifier = Modifier.size(96.dp).clip(RoundedCornerShape(8.dp)).clickable { visor = indice },
                         contentScale = ContentScale.Crop
                     )
                 }
             }
         }
     }
+    visor?.let { VisorFotos(rutas, it) { visor = null } }
+}
+
+// --------------------- Visor de fotos a pantalla completa ---------------------
+@Composable
+fun VisorFotos(rutas: List<String>, inicio: Int, onCerrar: () -> Unit) {
+    Dialog(onDismissRequest = onCerrar, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        val pagina = rememberPagerState(initialPage = inicio, pageCount = { rutas.size })
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            HorizontalPager(pagina, Modifier.fillMaxSize()) { i -> FotoAmpliable(rutas[i]) }
+            Row(
+                Modifier.fillMaxWidth().statusBarsPadding().padding(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onCerrar) { Icon(Icons.Filled.Close, contentDescription = "Cerrar", tint = Color.White) }
+                if (rutas.size > 1) Text("${pagina.currentPage + 1} / ${rutas.size}", color = Color.White)
+            }
+        }
+    }
+}
+
+/** Una foto con zoom **/
+@Composable
+private fun FotoAmpliable(ruta: String) {
+    val imagen by produceState<ImageBitmap?>(null, ruta) { value = withContext(Dispatchers.IO) { cargarBitmap(ruta, 2048) } }
+    var escala by remember { mutableFloatStateOf(1f) }
+    var desplazamiento by remember { mutableStateOf(Offset.Zero) }
+    var tamano by remember { mutableStateOf(IntSize.Zero) }
+
+    fun limitar(o: Offset, e: Float): Offset {
+        val maxX = tamano.width * (e - 1f) / 2f
+        val maxY = tamano.height * (e - 1f) / 2f
+        return Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY))
+    }
+
+    Box(
+        Modifier.fillMaxSize()
+            .onSizeChanged { tamano = it }
+            .pointerInput(Unit) {
+                detectTapGestures(onDoubleTap = {
+                    if (escala > 1f) { escala = 1f; desplazamiento = Offset.Zero } else escala = 2.5f
+                })
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    do {
+                        val evento = awaitPointerEvent()
+                        val dosDedos = evento.changes.count { it.pressed } >= 2
+                        if (dosDedos || escala > 1f) {
+                            val nueva = (escala * evento.calculateZoom()).coerceIn(1f, 5f)
+                            desplazamiento = if (nueva <= 1f) Offset.Zero else limitar(desplazamiento + evento.calculatePan(), nueva)
+                            escala = nueva
+                            evento.changes.forEach { if (it.positionChanged()) it.consume() }
+                        }
+                    } while (evento.changes.any { it.pressed })
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        val img = imagen
+        if (img == null) CircularProgressIndicator(color = Color.White)
+        else Image(
+            bitmap = img, contentDescription = "Fotografía ampliada", contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                scaleX = escala; scaleY = escala
+                translationX = desplazamiento.x; translationY = desplazamiento.y
+            }
+        )
+    }
+}
+
+/** Carga la foto reducida para que no pase de [maxLado] píxeles (evita gastar demasiada memoria). */
+private fun cargarBitmap(ruta: String, maxLado: Int): ImageBitmap? {
+    val medidas = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(ruta, medidas)
+    var muestreo = 1
+    while (maxOf(medidas.outWidth, medidas.outHeight) / muestreo > maxLado) muestreo *= 2
+    return BitmapFactory.decodeFile(ruta, BitmapFactory.Options().apply { inSampleSize = muestreo })?.asImageBitmap()
 }
 
 private fun guardarBitmap(ctx: Context, bmp: Bitmap): String {

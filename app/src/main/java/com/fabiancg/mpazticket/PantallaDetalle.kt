@@ -31,7 +31,7 @@ fun PantallaDetalle(vm: TicketViewModel, id: Int, onVolver: () -> Unit) {
         val fondoCabecera by animateColorAsState(colorPrioridad(t.prioridad), tween(600), label = "Color de la cabecera")
 
         LazyColumn(
-            Modifier.padding(pad).padding(horizontal = 16.dp),
+            Modifier.padding(pad).imePadding().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item { Aparecer(0) { TituloPantalla(t.codigo, Modifier.padding(top = 16.dp)) } }
@@ -39,7 +39,8 @@ fun PantallaDetalle(vm: TicketViewModel, id: Int, onVolver: () -> Unit) {
                 Aparecer(0) {
                     Card(
                         Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = fondoCabecera, contentColor = Color.Black)
+                        colors = CardDefaults.cardColors(containerColor = fondoCabecera, contentColor = Color.Black),
+                        border = BordeMPAZ
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             ChipEstado(t.estado)
@@ -111,7 +112,7 @@ private fun Historial(t: Ticket) {
                 t.historial.reversed().forEachIndexed { i, e ->
                     if (i > 0) HorizontalDivider(Modifier.padding(vertical = 12.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Surface(color = Color(0xFFEDE7F6), shape = RoundedCornerShape(6.dp)) {
+                        Surface(color = Color(0xFFCFE8FA), shape = RoundedCornerShape(6.dp)) {
                             Text(
                                 fecha(e.fecha), color = MoradoMPAZ, fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.titleSmall,
@@ -137,7 +138,7 @@ private fun PanelAdmin(vm: TicketViewModel, t: Ticket) {
     var est by remember(t.id, t.estado) { mutableStateOf(t.estado) }
     var visible by remember { mutableStateOf(true) }
 
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), border = BordeMPAZ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Gestión del ticket (administrador)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -181,7 +182,7 @@ private fun PanelResponsable(vm: TicketViewModel, t: Ticket) {
     var materiales by remember(t.id) { mutableStateOf(t.materiales) }
     var visible by remember { mutableStateOf(true) }
 
-    Card(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth(), border = BordeMPAZ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text("Trabajo del responsable", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -228,7 +229,7 @@ private fun Comentarios(vm: TicketViewModel, t: Ticket, puedeComentar: Boolean) 
         t.comentarios.forEach { c ->
             // Cada comentario nuevo aparece con animación.
             Aparecer {
-                Card(Modifier.fillMaxWidth()) {
+                Card(Modifier.fillMaxWidth(), border = BordeMPAZ) {
                     Column(Modifier.padding(10.dp)) {
                         Text("${c.autor} (${c.rol.etiqueta}) · ${fecha(c.fecha)}", style = MaterialTheme.typography.labelMedium)
                         Text(c.texto)

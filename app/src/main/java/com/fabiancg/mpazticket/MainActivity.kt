@@ -12,7 +12,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.material3.MaterialTheme
+import com.fabiancg.mpazticket.ui.theme.MPAZTicketTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -27,9 +27,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
+        RepositorioTickets.iniciar(applicationContext)
         setContent {
 
-            MaterialTheme { AppMPAZ() }
+            MPAZTicketTheme { AppMPAZ() }
         }
     }
 }
@@ -63,10 +64,17 @@ fun AppMPAZ(vm: TicketViewModel = viewModel()) {
                 vm,
                 onCrear = { nav.navigate("crear") },
                 onAbrir = { nav.navigate("detalle/$it") },
-                onSalir = salir
+                onSalir = { nav.navigate("cerrar_sesion") }
             )
         }
         composable("crear") { PantallaCrear(vm, onVolver = { nav.popBackStack("lista", inclusive = false) }) }
+        composable("cerrar_sesion") {
+            PantallaCerrarSesion(
+                vm,
+                onConfirmar = salir,
+                onVolver = { nav.popBackStack("lista", inclusive = false) }
+            )
+        }
         composable("detalle/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) {
             PantallaDetalle(vm, it.arguments!!.getInt("id"), onVolver = { nav.popBackStack("lista", inclusive = false) })
         }

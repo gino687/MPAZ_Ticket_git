@@ -4,6 +4,8 @@
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
+    <!--  [API EXTERNA] Necesario para que Retrofit pueda conectarse a internet.  -->
+    <uses-permission android:name="android.permission.INTERNET"/>
 
     <application
         android:allowBackup="true"

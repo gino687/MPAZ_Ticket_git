@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.ksp)                       // [CORRECCIÓN] faltaba: Room necesita KSP para compilar
 }
 
 android {
@@ -33,6 +34,10 @@ android {
     buildFeatures {
         compose = true
     }
+    // [PRUEBAS] Evita que android.util.Log haga fallar las pruebas locales.
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 dependencies {
@@ -56,4 +61,19 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
 
     implementation("androidx.compose.material:material-icons-core")
+    // [CLIMA] son los iconos
+    implementation("androidx.compose.material:material-icons-extended")
+
+
+    implementation(libs.androidx.room.runtime)
+    implementation(libs.androidx.room.ktx)
+    ksp(libs.androidx.room.compiler)
+
+    // [API EXTERNA] Retrofit + conversor JSON
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.gson)
+
+    // [PRUEBAS] servidor falso para probar Retrofit y utilidades de corrutinas
+    testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.kotlinx.coroutines.test)
 }

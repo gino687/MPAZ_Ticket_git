@@ -1,15 +1,26 @@
 package com.fabiancg.mpazticket
 
+import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import java.util.concurrent.Executors
 
 /**
- * Base de datos de prueba en memoria (MVP). Todos los datos son ficticios.
- * Para persistir, se puede reemplazar por Room o Firebase manteniendo estas mismas funciones.
+ * Repositorio de tickets con base de datos local (Room / SQLite). Todos los datos son ficticios.
+ *
+ * Funcionamiento: la lista de tickets vive en memoria (StateFlow) para que las pantallas se actualicen al instante,
+ * y cada cambio se guarda además en la base de datos. Al abrir la app, [iniciar] vuelve a cargar todo desde la base.
  */
 object RepositorioTickets {
-    val usuarios = listOf(
+    private val usuariosIniciales = listOf(
         Usuario(1, "Ana Rojas", "Profesora", Rol.SOLICITANTE, "ana", "1234"),
         Usuario(2, "Luis Soto", "Secretario", Rol.SOLICITANTE, "luis", "1234"),
         Usuario(3, "Carla Muñoz", "Encargada de TI", Rol.ADMINISTRADOR, "admin", "1234"),
@@ -17,9 +28,73 @@ object RepositorioTickets {
         Usuario(5, "Marta Vega", "Técnico de TI", Rol.RESPONSABLE, "tecnico", "1234")
     )
 
+    /** Usuarios cargados desde la base de datos (disponibles después de [iniciar]). */
+    var usuarios: List<Usuario> = emptyList()
+        private set
+
     private val _tickets = MutableStateFlow<List<Ticket>>(emptyList())
     val tickets: StateFlow<List<Ticket>> = _tickets
     private var contador = 0
+
+    private var dao: TicketDao? = null
+
+    // Un solo hilo de escritura: los guardados se hacen en el mismo orden en que ocurren los cambios.
+    private val escritura = CoroutineScope(SupervisorJob() + Executors.newSingleThreadExecutor().asCoroutineDispatcher())
+
+    private class Datos(
+        val usuarios: List<UsuarioEntity>, val tickets: List<TicketEntity>,
+        val comentarios: List<ComentarioEntity>, val eventos: List<EventoEntity>
+    )
+
+    /** Abre la base de datos y carga los datos. Se llama una vez al iniciar la app (ver MainActivity). */
+    fun iniciar(contexto: Context) {
+        if (dao != null) return
+        iniciarCon(BaseDatos.obtener(contexto).ticketDao())
+    }
+
+    /**
+     * [CAMBIO PARA PRUEBAS] Mismo cuerpo que antes, solo separado de [iniciar] para poder entregar un DAO falso
+     * (FakeTicketDao) en las pruebas unitarias. La app sigue llamando a iniciar(contexto) igual que siempre.
+     */
+    internal fun iniciarCon(d: TicketDao) {
+        if (dao != null) return
+        dao = d
+        // Lectura inicial breve (pocos datos): se espera el resultado para que la primera pantalla ya tenga todo.
+        val datos = runBlocking(Dispatchers.IO) { Datos(d.usuarios(), d.tickets(), d.comentarios(), d.eventos()) }
+        if (datos.usuarios.isEmpty()) {
+            // Primera vez que se abre la app: se cargan los usuarios y los tickets de ejemplo.
+            usuarios = usuariosIniciales
+            escritura.launch { d.guardarUsuarios(usuariosIniciales.map { it.aEntidad() }) }
+            sembrar()
+        } else {
+            usuarios = datos.usuarios.map { it.aModelo() }
+            _tickets.value = datos.tickets.map { t ->
+                t.aModelo(datos.comentarios.filter { it.ticketId == t.id }, datos.eventos.filter { it.ticketId == t.id })
+            }
+            contador = _tickets.value.maxOfOrNull { it.id } ?: 0
+        }
+    }
+
+    /** [CAMBIO PARA PRUEBAS] Deja el repositorio vacío para que cada prueba parta desde cero. La app no lo usa. */
+    internal fun reiniciarParaPruebas() {
+        dao = null
+        usuarios = emptyList()
+        _tickets.value = emptyList()
+        contador = 0
+    }
+
+    /** Guarda en la base de datos el ticket [id] con sus comentarios e historial. */
+    private fun guardar(id: Int) {
+        val d = dao ?: return
+        val t = _tickets.value.firstOrNull { it.id == id } ?: return
+        escritura.launch {
+            try {
+                d.guardarCompleto(t.aEntidad(), t.comentariosEntidad(), t.eventosEntidad())
+            } catch (e: Exception) {
+                Log.e("MPAZ", "No se pudo guardar el ticket ${t.codigo}", e)
+            }
+        }
+    }
 
     private fun ahora() = System.currentTimeMillis()
     fun usuario(id: Int?): Usuario? = usuarios.firstOrNull { it.id == id }
@@ -44,6 +119,7 @@ object RepositorioTickets {
             )
         )
         _tickets.update { it + t }
+        guardar(t.id)
         return t
     }
 
@@ -62,6 +138,7 @@ object RepositorioTickets {
                 }
             }
         }
+        guardar(id)
     }
 
     fun priorizar(id: Int, admin: Usuario, cat: Categoria, prio: Prioridad) =
@@ -135,7 +212,8 @@ object RepositorioTickets {
             detalle = { "Se adjuntó una fotografía de la reparación (total de evidencias: ${it.evidencia.size + 1})." }
         ) { it.copy(evidencia = it.evidencia + ruta) }
 
-    init {
+    /** Tickets de ejemplo (solo se crean la primera vez que se abre la app). */
+    private fun sembrar() {
         val (ana, luis, admin, pedro) = usuarios
         crear(ana, "Proyector no enciende", "El proyector no enciende desde el lunes.",
             Categoria.TECNOLOGIA, "Proyector", "Sala de clases - 5.º A", emptyList())

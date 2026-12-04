@@ -13,10 +13,15 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import com.fabiancg.mpazticket.clima.TarjetaClima
+import com.fabiancg.mpazticket.ui.theme.AzulClaroMPAZ
+import com.fabiancg.mpazticket.ui.theme.AzulMPAZ
+import com.fabiancg.mpazticket.ui.theme.NaranjaMPAZ
 
 // LOGIN ----------------------------------------------------------------
 @Composable
@@ -35,7 +40,7 @@ fun PantallaLogin(vm: TicketViewModel, onOk: () -> Unit) {
         label = "Entrada del título"
     )
 
-    // El botón cambia de color cuando los campos están completos (como el ejemplo de color).
+    // El botón cambia de color cuando los campos están completos.
     val completo = usuario.isNotBlank() && clave.isNotBlank()
     val colorBoton by animateColorAsState(
         targetValue = if (completo) MoradoMPAZ else Color.Gray,
@@ -46,10 +51,11 @@ fun PantallaLogin(vm: TicketViewModel, onOk: () -> Unit) {
     Scaffold { pad ->
         Column(
             Modifier.fillMaxSize()
+                .imePadding()
                 .padding(bottom = pad.calculateBottomPadding())
                 .verticalScroll(rememberScrollState())
         ) {
-            Column(Modifier.fillMaxWidth().background(MoradoMPAZ).statusBarsPadding().padding(24.dp)) {
+            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(AzulClaroMPAZ, AzulMPAZ))).statusBarsPadding().padding(24.dp)) {
                 Text(
                     "MPAZ Ticket", color = Color.White, style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.offset { desplazamientoTitulo }
@@ -83,7 +89,7 @@ fun PantallaLogin(vm: TicketViewModel, onOk: () -> Unit) {
                             Text(if (verCuentas) "Ocultar cuentas de prueba" else "Ver cuentas de prueba")
                         }
                         Desplegable(verCuentas) {
-                            Card(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Card(Modifier.fillMaxWidth().padding(top = 8.dp), border = BordeMPAZ) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text("Cuentas ficticias (clave 1234)", style = MaterialTheme.typography.titleSmall)
                                     Text("ana, luis → Solicitante")
@@ -143,7 +149,7 @@ fun PantallaLista(vm: TicketViewModel, onCrear: () -> Unit, onAbrir: (Int) -> Un
                             expandHorizontally(tween(600, delayMillis = 400), expandFrom = Alignment.End)
                 ) {
                     ExtendedFloatingActionButton(
-                        onClick = onCrear, containerColor = MoradoMPAZ, contentColor = Color.White
+                        onClick = onCrear, containerColor = NaranjaMPAZ, contentColor = Color.White
                     ) { Text("+ Nuevo ticket") }
                 }
             }
@@ -188,6 +194,8 @@ fun PantallaLista(vm: TicketViewModel, onCrear: () -> Unit, onAbrir: (Int) -> Un
                     }
                 }
             }
+            // [API EXTERNA] Tarjeta de clima (Retrofit + Open-Meteo). Independiente de los tickets y de Room.
+            item { TarjetaClima() }
             item { Text("${lista.size} ticket(s)", style = MaterialTheme.typography.labelMedium) }
             if (lista.isEmpty()) item { Aparecer(2) { Text("No hay tickets para mostrar.") } }
             itemsIndexed(lista, key = { _, t -> t.id }) { i, t ->
@@ -196,7 +204,8 @@ fun PantallaLista(vm: TicketViewModel, onCrear: () -> Unit, onAbrir: (Int) -> Un
                     val fondo by animateColorAsState(colorPrioridad(t.prioridad), tween(600), label = "Color de la tarjeta")
                     Card(
                         Modifier.fillMaxWidth().clickable { onAbrir(t.id) },
-                        colors = CardDefaults.cardColors(containerColor = fondo, contentColor = Color.Black)
+                        colors = CardDefaults.cardColors(containerColor = fondo, contentColor = Color.Black),
+                        border = BordeMPAZ
                     ) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -255,7 +264,7 @@ fun PantallaCrear(vm: TicketViewModel, onVolver: () -> Unit) {
 
     Scaffold(topBar = { BarraSoloVolver(onVolver) }) { pad ->
         Column(
-            Modifier.padding(pad).padding(16.dp).verticalScroll(rememberScrollState()),
+            Modifier.padding(pad).imePadding().padding(16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Aparecer(0) { TituloPantalla("Nuevo ticket") }
