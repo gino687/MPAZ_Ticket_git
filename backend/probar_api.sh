@@ -2,7 +2,8 @@
 # Comprueba que los dos microservicios responden y que el flujo completo funciona (usa datos reales de la base).
 # Uso:  USUARIOS_URL=https://mpaz-usuarios.onrender.com TICKETS_URL=https://mpaz-tickets.onrender.com ./probar_api.sh
 #       (en local: USUARIOS_URL=http://localhost:8081 TICKETS_URL=http://localhost:8082)
-# CLAVE: clave de los usuarios iniciales (por defecto 1234). Crea UN ticket de prueba y lo cancela al final.
+# CLAVE: clave de los usuarios iniciales (por defecto 1234). Crea UN ticket de prueba y lo ELIMINA al final.
+# Importante: ejecutelo DESPUES de migrar los datos locales de la app, o al menos confirme que borro su ticket de prueba.
 set -e
 U=${USUARIOS_URL:?Falta USUARIOS_URL}; T=${TICKETS_URL:?Falta TICKETS_URL}; CLAVE=${CLAVE:-1234}
 token() { curl -s -X POST "$U/api/auth/login" -H 'Content-Type: application/json' \
@@ -25,6 +26,6 @@ curl -s -o /dev/null -w "   HTTP %{http_code}\n" -X PATCH "$T/api/tickets/$ID/pr
 echo "8) El administrador prioriza y asigna a Pedro (id 4):"
 curl -s -o /dev/null -w "   prioridad HTTP %{http_code}\n" -X PATCH "$T/api/tickets/$ID/prioridad" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' -d '{"categoria":"OTRA","prioridad":"BAJA"}'
 curl -s -o /dev/null -w "   asignacion HTTP %{http_code}\n" -X PATCH "$T/api/tickets/$ID/asignacion" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' -d '{"responsableId":4}'
-echo "9) El administrador cancela el ticket de prueba:"
-curl -s -o /dev/null -w "   HTTP %{http_code}\n" -X PATCH "$T/api/tickets/$ID/estado" -H "Authorization: Bearer $ADMIN" -H 'Content-Type: application/json' -d '{"estado":"CANCELADO"}'
+echo "9) El administrador ELIMINA el ticket de prueba (debe dar 204; asi no ocupa un id ni un codigo):"
+curl -s -o /dev/null -w "   HTTP %{http_code}\n" -X DELETE "$T/api/tickets/$ID" -H "Authorization: Bearer $ADMIN"
 echo "Listo. Si todo salió como se indica, Android y Spring Boot pueden comunicarse."

@@ -3,7 +3,7 @@ package cl.mpaz.tickets;
 import jakarta.persistence.*;
 
 @Entity
-@Table(name = "comentarios")
+@Table(name = "comentarios", schema = "tickets")
 public class Comentario {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

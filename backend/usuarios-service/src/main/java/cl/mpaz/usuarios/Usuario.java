@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 
 /** Tabla usuarios. El id se asigna desde la secuencia (o se conserva el original al migrar). */
 @Entity
-@Table(name = "usuarios")
+@Table(name = "usuarios", schema = "usuarios")
 public class Usuario {
     @Id
     public Long id;

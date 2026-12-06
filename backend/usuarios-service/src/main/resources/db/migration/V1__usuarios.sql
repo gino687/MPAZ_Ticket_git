@@ -1,7 +1,8 @@
 -- Tabla de usuarios (equivale a UsuarioEntity de Room). Las claves se guardan con hash BCrypt.
-CREATE SEQUENCE usuarios_id_seq START 1;
+-- Todo con el esquema escrito explicito: no depende del search_path de la conexion.
+CREATE SEQUENCE usuarios.usuarios_id_seq START 1;
 
-CREATE TABLE usuarios (
+CREATE TABLE usuarios.usuarios (
     id          BIGINT       PRIMARY KEY,
     nombre      VARCHAR(120) NOT NULL,
     cargo       VARCHAR(120) NOT NULL DEFAULT '',

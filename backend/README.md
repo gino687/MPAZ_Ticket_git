@@ -93,7 +93,13 @@ La primera vez que arranca `usuarios-service` crea los 5 usuarios que ya existí
 | `POST /api/tickets/importar` | ADMINISTRADOR | migrar tickets completos |
 | `POST /api/archivos` · `GET /api/archivos/{id}` | cualquier sesión | subir / ver foto (máx. 8 MB) |
 
-## 7. Límites conocidos
+## 7. Si el servicio no arranca: `relation "usuarios" does not exist`
+Neon descarta el parametro `search_path` de la conexion, asi que el esquema se escribe explicito en el codigo y en los
+SQL. Si una version anterior ya dejo tablas en el lugar equivocado, Flyway cree que ya las creo. Si TODAVIA NO hay datos
+reales, ejecute `reiniciar_base_neon.sql` en Neon > SQL Editor y vuelva a desplegar. Para ver donde quedaron las tablas:
+`SELECT table_schema, table_name FROM information_schema.tables WHERE table_name IN ('usuarios','tickets','flyway_schema_history');`
+
+## 8. Límites conocidos
 - Las claves usan hash BCrypt, pero los cinco usuarios iniciales comparten `CLAVE_INICIAL`: cámbiela en Render.
 - Cualquier usuario con sesión puede ver una foto si conoce su id (no se valida contra el ticket).
 - Al eliminar un usuario, sus tickets conservan su id (no hay clave foránea entre los dos servicios).

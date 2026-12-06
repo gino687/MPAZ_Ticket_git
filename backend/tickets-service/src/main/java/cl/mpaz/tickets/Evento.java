@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 
 /** Una linea del historial de cambios del ticket. */
 @Entity
-@Table(name = "eventos")
+@Table(name = "eventos", schema = "tickets")
 public class Evento {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

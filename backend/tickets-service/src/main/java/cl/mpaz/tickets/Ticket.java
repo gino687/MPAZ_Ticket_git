@@ -10,7 +10,7 @@ import java.util.List;
  * Cada operacion cambia el ticket y agrega la linea correspondiente al historial, con los mismos textos de siempre.
  */
 @Entity
-@Table(name = "tickets")
+@Table(name = "tickets", schema = "tickets")
 public class Ticket {
     @Id
     public Long id;

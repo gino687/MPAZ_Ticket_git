@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 
 /** Fotografia subida desde la app (se guarda en la base de datos). */
 @Entity
-@Table(name = "archivos")
+@Table(name = "archivos", schema = "tickets")
 public class Archivo {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -11,9 +11,9 @@ public interface TicketRepository extends JpaRepository<Ticket, Long> {
     List<Ticket> findByAsignadoAOrderByIdAsc(Long asignadoA);
     boolean existsByCodigo(String codigo);
 
-    @Query(value = "SELECT nextval('tickets_id_seq')", nativeQuery = true)
+    @Query(value = "SELECT nextval('tickets.tickets_id_seq')", nativeQuery = true)
     long siguienteId();
 
-    @Query(value = "SELECT setval('tickets_id_seq', GREATEST((SELECT COALESCE(MAX(id), 1) FROM tickets), 1))", nativeQuery = true)
+    @Query(value = "SELECT setval('tickets.tickets_id_seq', GREATEST((SELECT COALESCE(MAX(id), 1) FROM tickets.tickets), 1))", nativeQuery = true)
     long ajustarSecuencia();
 }
