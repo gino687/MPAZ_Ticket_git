@@ -19,8 +19,14 @@ curl -s -o /dev/null -w "   HTTP %{http_code}\n" "$T/api/tickets"
 echo "6) Ana crea un ticket:"
 CREADO=$(curl -s -X POST "$T/api/tickets" -H "Authorization: Bearer $ANA" -H 'Content-Type: application/json' \
   -d '{"titulo":"Prueba de conexion","descripcion":"Ticket de prueba del backend","categoria":"OTRA","subcategoria":"Otra","ubicacion":"Patio","fotos":[]}')
-echo "   $CREADO" | head -c 300; echo
 ID=$(echo "$CREADO" | sed -n 's/^{"id":\([0-9]*\).*/\1/p')
+if [ -z "$ID" ]; then
+  echo "FALLO: no se pudo crear el ticket. Respuesta COMPLETA del servidor:"
+  echo "$CREADO"
+  echo "Revise los Logs de mpaz-tickets en Render y que las tablas del esquema tickets existan en Neon."
+  exit 1
+fi
+echo "   Ticket creado con id $ID"
 echo "7) Ana intenta priorizar (debe dar 403):"
 curl -s -o /dev/null -w "   HTTP %{http_code}\n" -X PATCH "$T/api/tickets/$ID/prioridad" -H "Authorization: Bearer $ANA" -H 'Content-Type: application/json' -d '{"categoria":"OTRA","prioridad":"BAJA"}'
 echo "8) El administrador prioriza y asigna a Pedro (id 4):"

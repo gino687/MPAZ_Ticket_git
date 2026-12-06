@@ -30,6 +30,8 @@ public class Ticket {
     public Prioridad prioridad = Prioridad.SIN_DEFINIR;
     @Enumerated(EnumType.STRING)
     public Estado estado = Estado.PENDIENTE;
+    // Nombre de columna explicito: la regla automatica de Spring convierte "asignadoA" en "asignadoa" (sin guion bajo).
+    @Column(name = "asignado_a")
     public Long asignadoA;
     public Long fechaAsignacion;
     public String acciones = "";
